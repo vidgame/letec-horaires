@@ -1,6 +1,7 @@
 from datetime import date
 import gzip
 import hashlib
+import lzma
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -80,3 +81,21 @@ class SchedulePublisherTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplète"):
             self.publish()
         self.assertEqual(current, (self.output / "manifest.json").read_bytes())
+
+    def test_snapshot_matches_every_individual_block(self):
+        manifest = self.publish()
+        snapshot = manifest["snapshot"]
+        path = self.output / "snapshots" / f"{snapshot['sha256']}.xz"
+        payload = path.read_bytes()
+        self.assertEqual(snapshot["size"], len(payload))
+        self.assertEqual(snapshot["sha256"], hashlib.sha256(payload).hexdigest())
+        with lzma.open(path, "rb") as decoded:
+            for table in manifest["files"]:
+                for block in table["blocks"]:
+                    expanded = block["expanded"]
+                    block_path = self.output / "blocks" / f"{block['sha256']}.gz"
+                    raw = decoded.read(expanded["size"])
+                    self.assertEqual(len(raw), expanded["size"])
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), expanded["sha256"])
+                    self.assertEqual(raw, gzip.decompress(block_path.read_bytes()))
+            self.assertEqual(decoded.read(1), b"")

@@ -8,9 +8,10 @@ from email.utils import parsedate_to_datetime
 from functools import lru_cache
 import gzip
 import hashlib
-from io import BytesIO
+from io import BufferedWriter, BytesIO
 from itertools import groupby
 import json
+import lzma
 from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -54,11 +55,16 @@ def write_atomic(path: Path, data: bytes):
             temporary_path.unlink(missing_ok=True)
 
 
-def store_block(directory: Path, rows):
+def store_block(directory: Path, rows, snapshot):
     buffer = BytesIO()
+    expanded = hashlib.sha256()
+    expanded_size = 0
     with gzip.GzipFile(fileobj=buffer, mode="wb", compresslevel=6, mtime=0) as compressed:
         for row in rows:
             compressed.write(row)
+            snapshot.write(row)
+            expanded.update(row)
+            expanded_size += len(row)
             if buffer.tell() > MAX_BLOCK:
                 raise ValueError("Bloc d’horaires trop volumineux")
     data = buffer.getvalue()
@@ -68,7 +74,10 @@ def store_block(directory: Path, rows):
     path = directory / f"{digest}.gz"
     if not path.is_file() or path.read_bytes() != data:
         write_atomic(path, data)
-    return {"sha256": digest, "size": len(data)}
+    return {
+        "sha256": digest, "size": len(data),
+        "expanded": {"sha256": expanded.hexdigest(), "size": expanded_size},
+    }
 
 
 def iter_lines(stream):
@@ -100,7 +109,7 @@ def sorted_rows(lines, key_index, order_index, buckets):
         yield bucket_for(owner), owner, order, line
 
 
-def publish_table(archive: ZipFile, name: str, db: sqlite3.Connection, directory: Path):
+def publish_table(archive: ZipFile, name: str, db: sqlite3.Connection, directory: Path, snapshot):
     owner, order, buckets = TABLES[name]
     with archive.open(name) as stream:
         lines = iter_lines(stream)
@@ -119,15 +128,21 @@ def publish_table(archive: ZipFile, name: str, db: sqlite3.Connection, directory
             )
             if inserted.rowcount == 0 and name in REQUIRED:
                 raise ValueError(f"Table GTFS vide : {name}")
-    blocks = [store_block(directory, (header,))]
+    blocks = [store_block(directory, (header,), snapshot)]
     rows = db.execute("SELECT bucket, line FROM rows ORDER BY bucket, owner, sequence, line")
     for _, group in groupby(rows, key=lambda row: row[0]):
-        blocks.append(store_block(directory, (line for _, line in group)))
+        blocks.append(store_block(directory, (line for _, line in group), snapshot))
     return {"name": name, "blocks": blocks}
 
 
 def publish(archive_path: Path, output: Path, published: date):
     root = output / "schedule" / "v1"
+    output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output, prefix=".letec-schedule-") as work:
+        return _publish(archive_path, root, published, Path(work) / "schedule.xz")
+
+
+def _publish(archive_path: Path, root: Path, published: date, snapshot_path: Path):
     with ZipFile(archive_path) as archive, TemporaryDirectory(prefix="letec-schedule-sort-") as scratch:
         names = archive.namelist()
         entries = [name for name in TABLES if name in names]
@@ -142,12 +157,24 @@ def publish(archive_path: Path, output: Path, published: date):
             db.execute("PRAGMA synchronous=OFF")
             db.execute("PRAGMA temp_store=FILE")
             db.execute("CREATE TABLE rows (bucket INTEGER, owner TEXT, sequence INTEGER, line BLOB)")
-            files = [publish_table(archive, name, db, root / "blocks") for name in entries]
-    manifest = {"version": 1, "published": published.isoformat(), "files": files}
+            with BufferedWriter(lzma.open(snapshot_path, "wb", preset=1), buffer_size=1024**2) as snapshot:
+                files = [publish_table(archive, name, db, root / "blocks", snapshot) for name in entries]
+    blocks = [block for table in files for block in table["blocks"]]
+    total = sum(block["size"] for block in blocks)
+    expanded = sum(block["expanded"]["size"] for block in blocks)
+    snapshot_size = snapshot_path.stat().st_size
+    with snapshot_path.open("rb") as source:
+        snapshot_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    manifest = {
+        "version": 1, "published": published.isoformat(), "files": files,
+        "snapshot": {"sha256": snapshot_hash, "size": snapshot_size},
+    }
     encoded = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
-    total = sum(block["size"] for table in files for block in table["blocks"])
-    if len(encoded) > MAX_MANIFEST or total > MAX_ARCHIVE:
+    if len(encoded) > MAX_MANIFEST or max(total, snapshot_size) > MAX_ARCHIVE or expanded > MAX_TABLES:
         raise ValueError("Publication GTFS trop volumineuse")
+    snapshots = root / "snapshots"
+    snapshots.mkdir(parents=True, exist_ok=True)
+    snapshot_path.replace(snapshots / f"{snapshot_hash}.xz")
     write_atomic(root / "manifest.json", encoded)
     return manifest
 
