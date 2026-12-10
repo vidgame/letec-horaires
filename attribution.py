@@ -16,6 +16,7 @@ with (root / "schedule/v2/manifest.json").open(encoding="utf-8") as source:
 <h1>Horaires TEC pour LETEC+</h1>
 <p>Source : LETEC – Open Data – {published:%d/%m/%Y}.</p>
 <p>Données publiées par LETEC et découpées en blocs compressés par LETEC+.</p>
+<p>LETEC+ est un projet indépendant et non officiel, sans lien avec LETEC (TEC), l’OTW ou Belgian Mobility.</p>
 <p><a href="https://data.belgianmobility.io/fr/data.html?agency=tec">Source officielle</a> ·
 <a href="https://creativecommons.org/licenses/by/4.0/">Licence CC BY 4.0</a> ·
 <a href="schedule/v2/manifest.json">Catalogue des blocs</a></p>
