@@ -1,8 +1,10 @@
-# Horaires TEC pour LETEC+
+# Horaires TEC pour Halte
 
-Publication des horaires ouverts du TEC, adaptés en blocs compressés par LETEC+.
+Ces fichiers alimentent [Halte, l’app des horaires de bus TEC en Wallonie](https://halte.norlide.com/), créée par [Norlide](https://norlide.com/). Pour consulter les horaires, [ouvrez l’app](https://halte.norlide.com/app/).
 
-Source et date des données sur le site publié. Données : LETEC – Open Data via Belgian Mobility, sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), modifiées par LETEC+ (découpage en blocs compressés).
+Publication des horaires ouverts du TEC, adaptés en blocs compressés par Halte.
+
+Source et date des données sur le site publié. Données : LETEC – Open Data via Belgian Mobility, sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), modifiées par Halte (découpage en blocs compressés).
 
 Projet indépendant et non officiel, sans lien avec LETEC (TEC), l’OTW ou Belgian Mobility.
 
